@@ -18,7 +18,6 @@ spec:
   - name: crash
     image: dubaek/crash139:debug
     imagePullPolicy: Always
-    workingDir: /var/lib/aks-core
     command: ["/bin/sh","-c"]
     args:
       - |
