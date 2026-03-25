@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: crash139-with-core
+  namespace: coredump-lab
+  labels:
+    app: crash139
+spec:
+  restartPolicy: Always
+  terminationGracePeriodSeconds: 0
+  volumes:
+  - name: cores
+    hostPath:
+      path: /var/lib/aks-core
+      type: DirectoryOrCreate
+
+  containers:
+  - name: crash
+    image: dubaek/crash139:debug
+    imagePullPolicy: Always
+    workingDir: /var/lib/aks-core
+    command: ["/bin/sh","-c"]
+    args:
+      - |
+        # If RLIMIT_CORE == 0, coredump will not be generated
+        ulimit -c unlimited
+        echo "[crash] ulimit -c = $(ulimit -c)"
+        /app/crash139
+    volumeMounts:
+    - name: cores
+      mountPath: /var/lib/aks-core
+
+  - name: inspector
+    image: busybox:1.36
+    command: ["/bin/sh","-c"]
+    args: ["sleep infinity"]
+    volumeMounts:
+    - name: cores
+      mountPath: /var/lib/aks-core

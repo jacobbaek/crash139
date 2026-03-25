@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: coredump-lab
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: corepattern-setter
+  namespace: coredump-lab
+spec:
+  selector:
+    matchLabels:
+      app: corepattern-setter
+  template:
+    metadata:
+      labels:
+        app: corepattern-setter
+    spec:
+      tolerations:
+      - operator: Exists
+      hostPID: true
+      containers:
+      - name: setter
+        image: nicolaka/netshoot:latest
+        securityContext:
+          privileged: true
+        command: ["/bin/sh","-c"]
+        args:
+          - |
+            set -euo pipefail
+            echo "[node] setting core dump path..."
+            mkdir -p /host/var/lib/aks-core
+            chmod 1777 /host/var/lib/aks-core
+
+            echo "[node] current core_pattern:"
+            cat /host/proc/sys/kernel/core_pattern || true
+
+            echo "/var/lib/aks-core/core.%e.%p.%t" > /host/proc/sys/kernel/core_pattern
+            echo 1 > /host/proc/sys/kernel/core_uses_pid || true
+
+            echo "[node] updated core_pattern:"
+            cat /host/proc/sys/kernel/core_pattern || true
+
+            sleep infinity
+        volumeMounts:
+        - name: host-proc
+          mountPath: /host/proc
+        - name: host-cores
+          mountPath: /host/var/lib/aks-core
+      volumes:
+      - name: host-proc
+        hostPath:
+          path: /proc
+      - name: host-cores
+        hostPath:
+          path: /var/lib/aks-core
+          type: DirectoryOrCreate
