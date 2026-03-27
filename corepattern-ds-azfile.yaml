@@ -1,0 +1,121 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: coredump-lab
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: azfiles-coredumps
+  namespace: coredump-lab
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 100Gi
+  storageClassName: azurefile-csi
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: coredump-agent
+  namespace: coredump-lab
+spec:
+  selector:
+    matchLabels:
+      app: coredump-agent
+  template:
+    metadata:
+      labels:
+        app: coredump-agent
+    spec:
+      tolerations:
+        - operator: Exists
+      hostPID: true
+
+      initContainers:
+        - name: set-core-pattern
+          image: nicolaka/netshoot:latest
+          securityContext:
+            privileged: true
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              mkdir -p /host/var/lib/aks-core
+              chmod 1777 /host/var/lib/aks-core
+
+              echo "/var/lib/aks-core/core.%e.%p.%t" > /host/proc/sys/kernel/core_pattern
+              echo 1 > /host/proc/sys/kernel/core_uses_pid || true
+
+              echo "[OK] core_pattern now: $(cat /host/proc/sys/kernel/core_pattern)"
+          volumeMounts:
+            - name: host-proc
+              mountPath: /host/proc
+            - name: host-cores
+              mountPath: /host/var/lib/aks-core
+
+      containers:
+        - name: uploader
+          image: busybox:1.36
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+
+              SRC="/host-cores"
+              DST="/azurefiles/cores/${NODE_NAME}"
+
+              mkdir -p "${DST}"
+
+              echo "[uploader] node=${NODE_NAME} src=${SRC} dst=${DST}"
+              echo "[uploader] polling every 15s..."
+
+              while true; do
+                for f in "${SRC}"/core.* "${SRC}"/core; do
+                  [ -f "$f" ] || continue
+
+                  base="$(basename "$f")"
+
+                  if [ -f "${DST}/${base}" ]; then
+                    continue
+                  fi
+
+                  s1="$(wc -c < "$f" 2>/dev/null || echo 0)"
+                  sleep 2
+                  s2="$(wc -c < "$f" 2>/dev/null || echo 0)"
+
+                  if [ "$s1" -gt 0 ] && [ "$s1" = "$s2" ]; then
+                    echo "[uploader] copying ${f} -> ${DST}/${base} (size=${s2})"
+                    cp "$f" "${DST}/${base}" || true
+                    sync || true
+                  else
+                    echo "[uploader] ${f} still growing (s1=${s1} s2=${s2}), will retry"
+                  fi
+                done
+
+                sleep 15
+              done
+          volumeMounts:
+            - name: host-cores
+              mountPath: /host-cores
+            - name: azfiles
+              mountPath: /azurefiles
+
+      volumes:
+        - name: host-proc
+          hostPath:
+            path: /proc
+        - name: host-cores
+          hostPath:
+            path: /var/lib/aks-core
+            type: DirectoryOrCreate
+        - name: azfiles
+          persistentVolumeClaim:
+            claimName: azfiles-coredumps

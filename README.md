@@ -2,6 +2,12 @@
 This pod will be crashed with 139 exit code after 60s.
 Yaml files help to get coredump file.
 
+# things to know
+
+> core_pattern shouldn't has '|' symbol.
+> /var/lib/aks-core(core_pattern) has to be writable.
+> ulimit -c != 0
+
 # How to run
 ```
 docker build -t <your-registry>/crash139:debug .
